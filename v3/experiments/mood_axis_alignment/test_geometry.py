@@ -19,6 +19,7 @@ from geometry import (
     remove_mood_subspace,
     variance_account,
 )
+from build_dataset_anatomy_notebook import domain_gap_metrics, image_visual_stats, token_category_entropy
 from protocol import MIX_ALPHAS, MOODS, PRIMARY_RANK, PROMPTS, SVD_RANKS, prompt_counts
 
 
@@ -151,6 +152,39 @@ def test_weighted_projector_and_purity():
     assert len(audit["best_10"]) == 10 and len(audit["worst_10"]) == 10
 
 
+
+def test_dataset_anatomy_helpers() -> None:
+    rows = [
+        {"text_joined": "urban street graphic hoodie", "category_norm": "tops"},
+        {"text_joined": "street style cargo pants", "category_norm": "bottoms"},
+        {"text_joined": "classic street blazer", "category_norm": "outerwear"},
+        {"text_joined": "street dress casual", "category_norm": "dresses"},
+        {"text_joined": "technical gorpcore waterproof shell", "category_norm": "outerwear"},
+        {"text_joined": "techwear jacket", "category_norm": "outerwear"},
+    ]
+    ent = token_category_entropy(rows, {"street": r"\bstreet\b", "techwear": r"\b(techwear|gorpcore)\b"})
+    assert ent["street"]["doc_freq"] == 4.0
+    assert ent["street"]["entropy_bits"] == 2.0
+    assert ent["techwear"]["doc_freq"] == 2.0
+    assert ent["techwear"]["entropy_bits"] == 0.0
+
+    white_img = np.full((64, 64, 3), 252, dtype=np.uint8)
+    white_img[16:48, 16:48] = 60
+    dark_img = np.full((80, 40, 3), 40, dtype=np.uint8)
+    dark_img[20:60, 10:30] = 200
+    st_w = image_visual_stats(white_img)
+    st_d = image_visual_stats(dark_img)
+    assert st_w["is_white_bg"] == 1.0 and abs(st_w["aspect_ratio"] - 1.0) < 1e-6
+    assert st_d["is_white_bg"] == 0.0 and abs(st_d["aspect_ratio"] - 0.5) < 1e-6
+
+    a = np.eye(4, 8, dtype=np.float32)
+    b = np.eye(4, 8, dtype=np.float32)
+    c = np.roll(a, 4, axis=1)
+    gap = domain_gap_metrics({"ds_a": a, "ds_b": b, "ds_c": c})
+    cos_m = np.asarray(gap["centroid_cosine_distance"])
+    assert abs(cos_m[0, 1]) < 1e-6 and cos_m[0, 2] > 0.9
+
+
 if __name__ == "__main__":
     test_prompt_pool_size()
     test_shared_basis_shape_and_rank()
@@ -158,4 +192,5 @@ if __name__ == "__main__":
     test_variance_account_covers_shifted_moods()
     test_combined_basis_and_split()
     test_weighted_projector_and_purity()
+    test_dataset_anatomy_helpers()
     print("ok")
