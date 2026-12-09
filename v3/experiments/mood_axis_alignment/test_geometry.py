@@ -20,6 +20,12 @@ from geometry import (
     variance_account,
 )
 from build_dataset_anatomy_notebook import domain_gap_metrics, image_visual_stats, token_category_entropy
+from lexical_impact import (
+    build_lexical_vocabulary,
+    correlation_with_fixed_effects,
+    subsampled_corpus_entropy,
+    visual_topk_dispersion,
+)
 from protocol import MIX_ALPHAS, MOODS, PRIMARY_RANK, PROMPTS, SVD_RANKS, prompt_counts
 
 
@@ -185,6 +191,48 @@ def test_dataset_anatomy_helpers() -> None:
     assert abs(cos_m[0, 1]) < 1e-6 and cos_m[0, 2] > 0.9
 
 
+
+def test_lexical_impact_helpers() -> None:
+    vocab = build_lexical_vocabulary()
+    assert len(vocab) == 85
+    assert sum(1 for r in vocab if r["tier"] == "style_tag") == 40
+    assert sum(1 for r in vocab if r["tier"] == "physical_attr") == 45
+
+    rng = np.random.default_rng(7)
+    tight = np.tile(np.array([[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]]), (6, 1)) + 0.01 * rng.normal(size=(6, 8))
+    spread = np.eye(6, 8)
+    pool = np.concatenate([tight, spread], axis=0)
+    q_vecs = np.array([[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], np.mean(spread, axis=0)])
+    disp = visual_topk_dispersion(q_vecs, pool, k=6)
+    assert disp["dispersion"][0] < 0.05
+    assert disp["dispersion"][1] > 0.90
+
+    cats = ("tops", "bottoms", "outerwear", "dresses")
+    rows_small = [{"text_joined": "tok_small", "category_norm": cats[i % 4]} for i in range(24)]
+    rows_large = [{"text_joined": "tok_large", "category_norm": cats[i % 4]} for i in range(240)]
+    rows_rare = [{"text_joined": "tok_rare", "category_norm": cats[i % 4]} for i in range(4)]
+    sub = subsampled_corpus_entropy(
+        rows_small + rows_large + rows_rare,
+        {"small": r"\btok_small\b", "large": r"\btok_large\b", "rare": r"\btok_rare\b"},
+        m_sub=12,
+        n_boot=400,
+        seed=42,
+    )
+    assert sub["small"]["eligible"] == 1.0 and sub["large"]["eligible"] == 1.0
+    assert abs(sub["small"]["subsampled_entropy_bits"] - sub["large"]["subsampled_entropy_bits"]) < 0.15
+    assert sub["rare"]["eligible"] == 0.0 and np.isnan(sub["rare"]["subsampled_entropy_bits"])
+
+    groups = ["g0"] * 10 + ["g1"] * 10 + ["g2"] * 10
+    x_list, y_list = [], []
+    for g_idx in range(3):
+        xg = np.linspace(0.0, 1.0, 10) + g_idx * 3.0
+        yg = -xg + g_idx * 8.0
+        x_list.append(xg)
+        y_list.append(yg)
+    st = correlation_with_fixed_effects(np.concatenate(x_list), np.concatenate(y_list), groups, n_perm=500, n_boot=500, seed=42)
+    assert st["r_raw"] > 0.5 and st["r_within"] < -0.99 and st["perm_p_r_within"] < 0.01
+
+
 if __name__ == "__main__":
     test_prompt_pool_size()
     test_shared_basis_shape_and_rank()
@@ -193,4 +241,5 @@ if __name__ == "__main__":
     test_combined_basis_and_split()
     test_weighted_projector_and_purity()
     test_dataset_anatomy_helpers()
+    test_lexical_impact_helpers()
     print("ok")
